@@ -114,7 +114,9 @@ test('captura: nunca sobrescreve uma nota que não é da sessão', async t => {
   await writeFile(a.path, '# My own note\nhand written');
   await appendFile(transcript, lines([user('y'.repeat(70000))]));
   const b = await captureSession(root, input(transcript, 'Stop'));
-  assert.notEqual(b.path, a.path);
+  // Editada pelo usuário: não sobrescreve nem cria outra nota para a mesma sessão.
+  assert.equal(b.status, 'kept_edited'); assert.equal(b.path, a.path);
+  assert.equal((await notesIn(root)).length, 1);
   assert.equal(await readFile(a.path, 'utf8'), '# My own note\nhand written');
 });
 test('captura: consolidação com o Jev marca a nota antiga contraditória como substituída, sem editá-la', async t => {

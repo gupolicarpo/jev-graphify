@@ -9,7 +9,7 @@
     "graphifyy": "0.9.107",
     "mcpSdk": "2.4.0"
   },
-  "unitAndMcpTests": 185,
+  "unitAndMcpTests": 189,
   "realGraphifyIntegrationTests": "not re-run for 0.8.1 (3 passed on 0.6.0)",
   "secondBrainMeasurement": "2026-11-19, real Jev service, fictional vault in bench/second-brain (212 indexed notes, 40 questions), modes local/ficha/completo plus 0.5.2 baseline; see docs/COMPATIBILITY.md",
   "demo": "not re-run for 0.8.1 (passed on 0.6.0)",

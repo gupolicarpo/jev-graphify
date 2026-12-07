@@ -225,7 +225,11 @@ export async function recall(root, query, options = {}) {
   const finish = (status, ranked, extra = {}) => {
     // A decisão registrada numa sessão é mais nova que as notas do cofre: quando passa do piso, vem primeiro.
     const fresh = x => x.item.kind === 'note' && isSession(notes[brain?.bySource.get(x.item.source)]);
-    const newer = brain ? [...ranked.filter(fresh), ...ranked.filter(x => !fresh(x))] : ranked;
+    // Só passa à frente das notas do cofre mais antigas que ela: nota do cofre datada depois da sessão continua na frente.
+    const dateOf = x => (x.item.kind === 'note' && notes[brain?.bySource.get(x.item.source)]?.date) || '';
+    const since = ranked.filter(fresh).map(dateOf).sort().pop() ?? '';
+    const ahead = x => !fresh(x) && x.item.kind === 'note' && dateOf(x).slice(0, 10) > since.slice(0, 10);
+    const newer = brain ? [...ranked.filter(ahead), ...ranked.filter(fresh), ...ranked.filter(x => !fresh(x) && !ahead(x))] : ranked;
     const { items: out, omitted } = pack(current(newer), budget, perSource);
     // Ponteiros [[nome]] entre memórias: só arquivos ainda não devolvidos.
     const have = new Set(out.map(i => i.kind + '\0' + i.source)), byName = new Map(), related = [];
