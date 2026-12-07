@@ -222,7 +222,8 @@ export function resolveLinks(notes) {
     if (n.private) return;
     for (const l of n.links ?? []) { const j = find(l, i); if (j < 0) res[i].unresolved++; else if (j !== i) { res[i].out.add(j); res[j].in.add(i); } }
     for (const l of n.supersededBy ?? []) { const j = find(l, i); if (j >= 0 && j !== i) res[i].superseded.add(j); }
-    for (const l of n.supersedes ?? []) { const j = find(l, i); if (j >= 0 && j !== i) res[i].supersedes.add(j); }
+    // Quem substitui declara na nota nova; a antiga fica marcada sem ser editada.
+    for (const l of n.supersedes ?? []) { const j = find(l, i); if (j >= 0 && j !== i) { res[i].supersedes.add(j); res[j].superseded.add(i); } }
   });
   const sorted = s => [...s].sort((a, b) => a - b);
   return res.map(r => ({ out: sorted(r.out), in: sorted(r.in), unresolved: r.unresolved, superseded: sorted(r.superseded), supersedes: sorted(r.supersedes) }));
@@ -377,7 +378,9 @@ export async function brainStatus(root, options = {}) {
 export async function openBrain(root, options = {}) {
   const config = await brainConfig(root, options);
   if (!config) return null;
-  const { notes, private: priv, skipped } = await readNotes(config, await walkBrain(config));
+  const read = await readNotes(config, await walkBrain(config)), { private: priv, skipped } = read;
+  // hideNotes (caminhos absolutos): a consolidação da captura não pode achar a própria nota da sessão.
+  const hide = new Set((options.hideNotes ?? []).map(p => resolve(p).toLowerCase())), notes = hide.size ? read.notes.filter(n => !hide.has(resolve(n.path).toLowerCase())) : read.notes;
   const project = await readProjectSafe(root), index = await readBrain(root).catch(() => null);
   const links = resolveLinks(notes), code = linkCode(notes, project);
   const known = new Map((index?.notes ?? []).map(n => [n.key, n.nucleo])), nucleo = notes.map(n => known.has(n.key) ? known.get(n.key) : null);
@@ -446,6 +449,21 @@ export function brainExtras(brain, root, out, known, pointers, codeMax = 4) {
   return { code: [...codeUnion.values()].slice(0, 8), related };
 }
 // ---- note_capture: devolve notas ao inbox, sem nunca editar o que já existe ----
+// Captura de sessão (opt-in): "capture": true grava no brain.inbox; "capture": { "folder": "..." } numa pasta do primeiro cofre.
+export async function captureConfig(root, options = {}) {
+  root = await realpath(root);
+  let raw;
+  try { raw = JSON.parse(await textFile(root, configFile, true, 32768))?.capture; } catch { return null; }
+  if (raw === undefined || raw === null || raw === false) return null;
+  if (raw !== true && (typeof raw !== 'object' || Array.isArray(raw))) throw Error('Invalid configuration in capture: use true or an object with folder.');
+  const config = await brainConfig(root, options);
+  const folder = raw === true ? config?.inbox : raw.folder ?? config?.inbox;
+  if (!config || !folder) throw Error('capture needs a vault (brain.roots) and a folder (capture.folder or brain.inbox).');
+  checkFolder(folder, 'capture folder', false);
+  const vault = config.vaults[0], dir = await safePath(vault.dir, folder, true);
+  // Consolidação (marcar notas antigas como substituídas) é experimental: só com "consolidate": true (medido na 0.8: 0 de 3).
+  return { vault, folder, dir, consolidate: raw !== true && raw.consolidate === true };
+}
 export async function hasInbox(root, options = {}) {
   try { return Boolean((await brainConfig(root, options))?.inbox); } catch { return false; }
 }
