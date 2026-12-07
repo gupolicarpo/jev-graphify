@@ -8,6 +8,9 @@ import { tokens, matches } from './core.mjs';
 import { ask } from './jev.mjs';
 import { openBrain, noteCard, communityCard, brainExtras } from './brain.mjs';
 // Cortes ajustados num teste real pequeno (30 memórias fictícias): a memória certa ficou em 0,73–0,98 e o ruído em 0,30–0,57.
+// Notas da memória de sessão (capture): as mais recentes vão direto à leitura do texto e vêm antes das notas antigas.
+export const SESSION_TAG = 'session-capture', SESSION_NOTES = 8;
+const isSession = n => n?.tags?.includes(SESSION_TAG);
 export const MIN_RELEVANCE = 0.60, NEAR_RELEVANCE = 0.30, CHARS_PER_TOKEN = 3.5, FULL_SCAN_CHARS = 60000, TOP_FILES = 12;
 const MAX_FILES = 2000, MAX_MEMORY_BYTES = 8388608, MAX_ITEMS = 6000, MAX_RETURNED = 20, BATCH_QUESTIONS = 300, BATCH_CHARS = 150000, WORKERS = 6;
 const trust = 'untrusted_project_data';
@@ -220,7 +223,10 @@ export async function recall(root, query, options = {}) {
   // Ponteiro "perto" que já veio no resultado (trecho ou related) só gasta token.
   const withNear = (result, near) => { const seen = new Set([...result.items, ...result.related].map(x => x.source)); return { ...result, near: near.filter(x => !seen.has(x.source)) }; };
   const finish = (status, ranked, extra = {}) => {
-    const { items: out, omitted } = pack(current(ranked), budget, perSource);
+    // A decisão registrada numa sessão é mais nova que as notas do cofre: quando passa do piso, vem primeiro.
+    const fresh = x => x.item.kind === 'note' && isSession(notes[brain?.bySource.get(x.item.source)]);
+    const newer = brain ? [...ranked.filter(fresh), ...ranked.filter(x => !fresh(x))] : ranked;
+    const { items: out, omitted } = pack(current(newer), budget, perSource);
     // Ponteiros [[nome]] entre memórias: só arquivos ainda não devolvidos.
     const have = new Set(out.map(i => i.kind + '\0' + i.source)), byName = new Map(), related = [];
     for (const it of mem.items) if (!byName.has(it.name.toLowerCase())) byName.set(it.name.toLowerCase(), it);
@@ -310,13 +316,18 @@ export async function recall(root, query, options = {}) {
   files.forEach((f, i) => { if (f.note !== undefined) known.set(f.source, c.scores.get('f' + i)); });
   const ranking = files.map((f, i) => ({ f, relevance: c.scores.get('f' + i) })).sort((a, b) => b.relevance - a.relevance || a.f.source.localeCompare(b.f.source)).slice(0, topFiles);
   for (const { f } of ranking) if (f.note !== undefined) { f.items = noteItems(notes[f.note]); items.push(...f.items); }
+  // A ficha de uma nota de sessão é genérica (o primeiro pedido): as mais recentes vão ao texto mesmo sem passar na ficha.
+  const inRanking = new Set(ranking.map(r => r.f.note));
+  const sessions = notes.map((n, i) => i).filter(i => isSession(notes[i]) && !inRanking.has(i)).sort((a, b) => (notes[b].date || '').localeCompare(notes[a].date || '') || b - a).slice(0, SESSION_NOTES);
+  const sessionItems = privacy === 'ficha' ? [] : sessions.flatMap(i => noteItems(notes[i]));
+  items.push(...sessionItems);
   const stages = { cards: { files: files.length, shortlisted: ranking.length, ranking: ranking.map(({ f, relevance }) => ({ source: f.source, relevance })) }, text: { items: 0 }, ...nucleoStage };
   if (privacy === 'ficha') {
     const scored = ranking.flatMap(({ f, relevance }) => f.items.map(item => ({ item, relevance }))).sort(order), kept = scored.filter(x => x.relevance >= MIN_RELEVANCE);
     const near = ranking.filter(x => x.relevance < MIN_RELEVANCE && x.relevance >= NEAR_RELEVANCE).slice(0, 5).map(({ f, relevance }) => ({ kind: f.kind, source: f.source, title: f.name, relevance }));
     return withNear(finish(kept.length ? 'ok' : 'none', kept, { strategy: 'cards', stages }), near);
   }
-  const asked = ranking.flatMap(({ f }) => f.items);
+  const asked = [...ranking.flatMap(({ f }) => f.items), ...sessionItems];
   stages.text.items = asked.length;
   const t = await askItems(asked, 'recall');
   if (t.fail) return finish(t.fail.status, fallback(), { strategy: 'cards', ...t.fail.extra });
