@@ -186,3 +186,18 @@ Reproduce with the commands in `bench/second-brain/README.md`; the runs without 
 
   Limits: native memory wrote no file in `-p` mode, so arm A had no memory at all; the gain is capture against nothing, not against native memory in interactive use. Within one session the compaction summary already kept the decisions. One fictional project, 6 decisions, 2 repetitions, one model; answers scored by regex on the expected facts, not blind-graded. In repetition 1 (consolidation on) C missed one reversed decision because the hook put the old vault note first. The test harness lives outside this repository.
 - 184 automatic tests (`npm test`), including `test/capture.test.mjs`.
+
+## Changes in 0.8.1
+
+- **Newer session decisions win, with no marking by the user.** The 0.8.0 measurement missed a reversed decision because the session note never reached the agent: recall first scores a short card per note, and a session note's card is generic (its first request), so it was dropped before its text was read. Now, with `"privacy": "completo"`, the 8 most recent session notes (tag `session-capture`) always go to the text stage, a relevant passage from them comes before vault notes, and the context hook labels it as newer than the vault notes. Recall results carry `session: <date>`. With `ficha` nothing changes.
+- **Measurement:** the 8 questions of arm C rerun on the same vaults as 0.8.0 (same scripted sessions, Opus 5.5, 2 repetitions):
+
+| | A (0.8.0 run) | C 0.8.0 | C 0.8.1 |
+|---|---|---|---|
+| Score on the 6 decisions, rep 1 / rep 2 | 0.19 / 0.19 | 0.78 / 0.92 | 0.94 / 0.92 |
+| Difference C - A (12 pairs) | | +0.65 +/-0.10 | +0.74 +/-0.08 |
+| Controls | 1.0 | 1.0 | 1.0 |
+| Cost per question (with Jev) | $0.783 | $0.658 | $0.665 |
+
+  The reversed retry decision (missed in 0.8.0 rep 1) was answered right in both repetitions. Limits as in 0.8.0; the remaining misses were partial answers (one fact of three), not old decisions winning.
+- 185 automatic tests (`npm test`).

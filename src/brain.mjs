@@ -436,6 +436,7 @@ export function brainExtras(brain, root, out, known, pointers, codeMax = 4) {
     const links = [...new Set([...l.out, ...l.in].filter(j => !have.has(j)).map(j => brain.notes[j].title))].slice(0, 5);
     if (links.length) o.links = links;
     if (n.status) o.status = n.status;
+    if (n.tags.includes('session-capture')) o.session = n.date || true;
     const sup = joinNames(brain, l.superseded), raw = sup.length ? sup : n.supersededBy;
     if (raw.length) o.superseded_by = raw.length === 1 ? raw[0] : raw;
   }

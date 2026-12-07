@@ -1,6 +1,6 @@
 {
   "name": "jev-graphify",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Gives coding agents the right file, memory or skill at low token cost: Graphify organises, Jev picks.",
   "license": "MIT",
   "author": {

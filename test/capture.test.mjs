@@ -6,6 +6,7 @@ import { resolve, dirname } from 'node:path';
 import { fixture } from './helpers.mjs';
 import { captureSession, summarySections, readTranscript } from '../src/capture.mjs';
 import { openBrain } from '../src/brain.mjs';
+import { recall } from '../src/memory.mjs';
 const hookFile = resolve('src/session-hook.mjs');
 const JUDGE = 'Is this OLDER note a decision';
 const SID = '0f3c9a1e-1111-4222-8333-944455556666';
@@ -170,4 +171,27 @@ test('captura: readTranscript ignora subagentes e linhas quebradas', async t => 
   await writeFile(transcript, lines([user('main one'), { ...user('side one'), isSidechain: true }]) + '{broken\n');
   const r = await readTranscript(transcript);
   assert.deepEqual(r.prompts.map(p => p.text), ['main one']); assert.equal(r.lines, 3);
+});
+test('captura: a nota de sessão entra no recall mesmo com ficha genérica e vem antes da decisão antiga', async t => {
+  const { root, transcript } = await project(t);
+  // Cofre acima do limite de leitura completa: o recall passa pela etapa de fichas.
+  await mkdir(resolve(root, 'notes/Archive'), { recursive: true });
+  await writeFile(resolve(root, 'notes/Archive/Old minutes.md'), '---\ntitle: Old minutes\n---\n' + Array.from({ length: 70 }, (_, i) => '## Item ' + i + '\n' + 'Meeting minutes about office chairs and lunch. '.repeat(20)).join('\n'));
+  await writeFile(transcript, lines([user('Explain src/retry.py in three lines'), compacted(summary('Decision: card payments retry at most 4 times with exponential backoff, cap 120 s. This replaces D-01.', 'none'), '2026-12-07T11:00:00Z')]));
+  assert.equal((await captureSession(root, input(transcript, 'SessionEnd'))).status, 'saved');
+  const request = async (_, o) => {
+    const body = JSON.parse(o.body), answers = {};
+    // Ficha da nota de sessão: genérica, nota baixa. Texto: tudo relevante.
+    for (const [k, q] of Object.entries(body.questions)) answers[k] = { noul: q.instructions.startsWith('Would the document described here') && q.instructions.includes('session-capture') ? 0.1 : q.instructions.includes('Old minutes') || q.instructions.includes('office chairs') ? 0.05 : 0.9 };
+    return new Response(JSON.stringify({ answers, usage: { input_tokens: 7 } }), { headers: { 'content-type': 'application/json' } });
+  };
+  const r = await recall(root, 'How many times do card payments retry?', { key: 'fictional-test-credential', request, privacy: 'completo', autoMemory: false, memoryDirs: [], budget: 4000 });
+  assert.equal(r.status, 'ok');
+  const sources = r.items.map(i => i.source);
+  const session = sources.findIndex(s => /Inbox\/.* session /.test(s)), old = sources.findIndex(s => s.includes('D-01'));
+  assert.ok(session >= 0, 'nota de sessão no resultado'); assert.ok(old > session, 'decisão antiga depois da sessão');
+  assert.match(String(r.items[session].session), /^2026-12-07/);
+  // Em "ficha" o texto não sai: a nota de sessão não é forçada.
+  const f = await recall(root, 'How many times do card payments retry?', { key: 'fictional-test-credential', request, privacy: 'ficha', autoMemory: false, memoryDirs: [], budget: 4000 });
+  assert.ok(!f.items.some(i => /Inbox\/.* session /.test(i.source)));
 });

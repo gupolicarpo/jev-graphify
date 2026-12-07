@@ -186,3 +186,18 @@ Para reproduzir, use os comandos de `bench/second-brain/README.md`; as execuçõ
 
   Limites: a memória nativa não gravou nenhum arquivo no modo `-p`, então o braço A ficou sem memória; o ganho é captura contra nada, não contra a memória nativa em uso interativo. Dentro de uma sessão, o resumo de compactação já guardou as decisões. Um projeto fictício, 6 decisões, 2 repetições, um modelo; respostas pontuadas por regex sobre os fatos esperados, sem nota cega. Na repetição 1 (consolidação ligada), C errou uma decisão revertida porque o hook pôs a nota antiga do cofre na frente. O roteiro do teste fica fora deste repositório.
 - 184 testes automáticos (`npm test`), incluindo `test/capture.test.mjs`.
+
+## Mudanças na 0.8.1
+
+- **A decisão mais nova da sessão vence, sem o usuário marcar nada.** Na medição da 0.8.0, uma decisão revertida foi perdida porque a nota da sessão nunca chegou ao agente: o recall primeiro pontua uma ficha curta de cada nota, e a ficha da nota de sessão é genérica (o primeiro pedido), então ela caía antes de o texto ser lido. Agora, com `"privacy": "completo"`, as 8 notas de sessão mais recentes (tag `session-capture`) sempre vão à etapa de texto, um trecho relevante delas vem antes das notas do cofre, e o hook de contexto avisa que ela é mais nova que as notas do cofre. O resultado do recall traz `session: <data>`. No modo `ficha` nada muda.
+- **Medição:** as 8 perguntas do braço C refeitas sobre os mesmos cofres da 0.8.0 (mesmas sessões roteirizadas, Opus 5.5, 2 repetições):
+
+| | A (rodada da 0.8.0) | C 0.8.0 | C 0.8.1 |
+|---|---|---|---|
+| Nota nas 6 decisões, rep 1 / rep 2 | 0,19 / 0,19 | 0,78 / 0,92 | 0,94 / 0,92 |
+| Diferença C - A (12 pares) | | +0,65 +/-0,10 | +0,74 +/-0,08 |
+| Controles | 1,0 | 1,0 | 1,0 |
+| Custo por pergunta (com Jev) | US$ 0,783 | US$ 0,658 | US$ 0,665 |
+
+  A decisão revertida do retry (perdida na rep 1 da 0.8.0) foi respondida certo nas duas repetições. Limites iguais aos da 0.8.0; os erros que sobraram foram respostas parciais (um fato de três), não decisão antiga vencendo.
+- 185 testes automáticos (`npm test`).
