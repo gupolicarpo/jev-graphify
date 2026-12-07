@@ -109,7 +109,7 @@ export function sessionNote({ session, t, files, created, now, status, supersede
   if (recent.length) body.push('## Recent requests' + (t.summaries.length ? ' (after last compaction)' : ''), ...recent.map(p => '- ' + (day(p.at) ? day(p.at) + ': ' : '') + cut(collapse(p.text), PROMPT)), '');
   if (t.report && t.reportAt >= since) body.push('## Last report from the agent', cut(t.report, REPORT), '');
   if (files.length) body.push('## Files', ...files.map(f => '- `' + f + '`'), '');
-  const front = ['---', 'title: ' + yaml(title), 'type: session', 'source: ' + SOURCE, 'session: ' + yaml(session), 'created: ' + (created || now), 'updated: ' + now, 'status: ' + status, 'compactions: ' + t.summaries.length, 'tags: ["session-capture"]'];
+  const front = ['---', 'title: ' + yaml(title), 'type: session', 'source: ' + SOURCE, 'session: ' + yaml(session), 'created: ' + (created || now), 'updated: ' + now, 'date: ' + now, 'status: ' + status, 'compactions: ' + t.summaries.length, 'tags: ["session-capture"]'];
   if (files.length) front.push('code: ' + yaml(files));
   if (supersedes.length) front.push('supersedes: ' + yaml(supersedes));
   front.push('---', '');
@@ -166,13 +166,23 @@ export async function consolidate(root, note, side, options = {}) {
   }
   return { status: 'ok', supersedes, requests, input_tokens: input, checked };
 }
-const owned = (text, session) => text.startsWith('---') && /\nsource: ["']?jev-graphify-capture["']?\r?\n/.test(text) && new RegExp('\\nsession: ["\']?' + session + '["\']?\\r?\\n').test(text);
+const noteHash = text => hash(String(text).replace(/\r\n/g, '\n'));
 // Escreve num temporário e põe no lugar; se falhar, o temporário não fica no cofre. exclusive: nunca substitui arquivo existente.
 async function place(path, text, exclusive) {
   const temp = resolve(dirname(path), '.' + basename(path) + '.' + randomUUID() + '.tmp');
   await writeFile(temp, text, { flag: 'wx' });
-  try { if (exclusive) await link(temp, path); else await rename(temp, path); }
-  finally { await unlink(temp).catch(() => {}); }
+  try {
+    if (!exclusive) await rename(temp, path);
+    else {
+      try { await link(temp, path); }
+      catch (e) {
+        if (e.code === 'EEXIST') throw e;
+        const fd = await open(path, 'wx');
+        try { await fd.writeFile(text); } catch (w) { await fd.close(); await unlink(path).catch(() => {}); throw w; }
+        await fd.close();
+      }
+    }
+  } finally { await unlink(temp).catch(() => {}); }
 }
 // Grava a nota: reescreve a da própria sessão (só se for dela) ou cria um arquivo novo, sem tocar em notas de outros.
 async function writeNote(config, side, session, title, text) {
@@ -180,7 +190,7 @@ async function writeNote(config, side, session, title, text) {
     const old = await readFile(side.note, 'utf8').catch(e => e.code === 'ENOENT' ? null : '');
     // Apagada ou editada pelo usuário desde a última captura: não recria nem sobrescreve.
     if (old === null) return { path: side.note, kept: 'deleted' };
-    const mine = side.hash ? hash(old) === side.hash : owned(old, session);
+    const mine = !!side.hash && noteHash(old) === side.hash;
     if (!mine) return { path: side.note, kept: 'edited' };
     await place(side.note, text, false);
     return { path: side.note };
@@ -210,13 +220,13 @@ export async function captureSession(root, input, options = {}) {
   // Stop e SessionEnd da mesma sessão podem chegar juntos: uma captura por vez.
   const lock = await safePath(root, '.jev-graphify/capture/' + session + '.lock', true);
   await mkdir(dirname(lock), { recursive: true });
-  const until = Date.now() + (options.lockWaitMs ?? 15000);
+  const until = Date.now() + (options.lockWaitMs ?? 40000);
   for (;;) {
     try { await (await open(lock, 'wx')).close(); break; }
     catch (e) {
       if (e.code !== 'EEXIST') throw e;
       const age = Date.now() - ((await stat(lock).catch(() => null))?.mtimeMs ?? 0);
-      if (age > 120000) { await unlink(lock).catch(() => {}); continue; }
+      if (age > 70000) { await unlink(lock).catch(() => {}); continue; }
       if (Date.now() > until) return { status: 'busy' };
       await new Promise(r => setTimeout(r, 200));
     }
@@ -245,7 +255,7 @@ async function captureLocked(root, config, input, options, session, file, st, si
     if (cons.supersedes.length !== (side.supersedes ?? []).length) note = sessionNote({ session, t, files, created, now, status: ended ? 'ended' : 'active', supersedes: cons.supersedes });
   }
   const written = await writeNote(config, side, session, note.title, note.text), path = written.path;
-  const next = { session, note: path, hash: written.kept ? side.hash : hash(note.text), ...(written.kept ? { kept: written.kept } : {}), created, updated: now, size: st.size, compactions: t.summaries.length, pending: compacting, supersedes: cons?.supersedes ?? side.supersedes ?? [], checked: cons?.checked ?? side.checked ?? {} };
+  const next = { session, note: path, hash: written.kept ? side.hash : noteHash(note.text), ...(written.kept ? { kept: written.kept } : {}), created, updated: now, size: st.size, compactions: t.summaries.length, pending: compacting, supersedes: cons?.supersedes ?? side.supersedes ?? [], checked: cons?.checked ?? side.checked ?? {} };
   await atomicJson(root, sideFile, next);
   const result = { status: written.kept ? 'kept_' + written.kept : 'saved', event, path, chars: note.text.length, compactions: t.summaries.length, prompts: t.prompts.length, files: files.length, supersedes: next.supersedes, ...(cons ? { consolidate: cons.status, requests: cons.requests ?? 0, jevInputTokens: cons.input_tokens ?? 0 } : {}) };
   return result;

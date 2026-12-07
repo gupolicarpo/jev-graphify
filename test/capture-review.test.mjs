@@ -35,10 +35,10 @@ test('captura: Stop e SessionEnd ao mesmo tempo geram uma nota só', async t => 
   const { root, transcript } = await project(t);
   await writeFile(transcript, lines([user('first request here'), user('second request here'), user('third request here'), user('z'.repeat(70000))]));
   const [a, b] = await Promise.all([captureSession(root, input(transcript, 'Stop')), captureSession(root, input(transcript, 'SessionEnd'))]);
-  assert.equal(a.path, b.path);
+  assert.ok([a.status, b.status].every(s => s === 'saved' || s === 'unchanged'), a.status + ' ' + b.status);
   assert.equal((await inbox(root)).length, 1);
   const side = JSON.parse(await readFile(resolve(root, '.jev-graphify/capture/' + SID + '.json'), 'utf8'));
-  assert.equal(side.note, a.path);
+  assert.equal(side.note, b.path);
 });
 test('captura: em privacidade ficha a consolidação não manda texto ao Jev', async t => {
   const { root, transcript } = await project(t);
@@ -63,4 +63,27 @@ test('recall: nota do cofre datada depois da sessão continua na frente da nota 
   const later = sources.findIndex(s => s.includes('D-02')), session = sources.findIndex(s => /Inbox\/.* session /.test(s)), old = sources.findIndex(s => s.includes('D-01'));
   assert.ok(later >= 0 && session > later, sources.join(' | '));
   assert.ok(old > session, sources.join(' | '));
+});
+test('captura: nota só convertida para CRLF continua sendo atualizada', async t => {
+  const { root, transcript } = await project(t);
+  await writeFile(transcript, lines([user('first request here'), user('second request here'), user('third request here')]));
+  const a = await captureSession(root, input(transcript, 'SessionEnd'));
+  await writeFile(a.path, (await readFile(a.path, 'utf8')).replace(/\n/g, '\r\n'));
+  await writeFile(transcript, lines([user('first request here'), user('second request here'), user('third request here'), user('fourth request about rounding')]));
+  const b = await captureSession(root, input(transcript, 'SessionEnd'));
+  assert.equal(b.status, 'saved'); assert.match(await readFile(a.path, 'utf8'), /fourth request about rounding/);
+});
+test('recall: sem nota de sessão no resultado a ordem não muda por data', async t => {
+  const { root } = await project(t);
+  await mkdir(resolve(root, 'notes/Archive'), { recursive: true });
+  await writeFile(resolve(root, 'notes/Archive/Old minutes.md'), '---\ntitle: Old minutes\n---\n' + Array.from({ length: 70 }, (_, i) => '## Item ' + i + '\n' + 'Meeting minutes about office chairs and lunch. '.repeat(20)).join('\n'));
+  await writeFile(resolve(root, 'notes/Decisions/D-03 Retry note.md'), '---\ntitle: D-03 Retry note\ndate: 2099-01-01\n---\n# D-03 Retry note\nSomething about retries.\n');
+  const request = async (_, o) => {
+    const body = JSON.parse(o.body), answers = {};
+    for (const [k, q] of Object.entries(body.questions)) answers[k] = { noul: q.instructions.includes('office chairs') || q.instructions.includes('Old minutes') ? 0.05 : q.instructions.includes('D-03') ? 0.65 : 0.95 };
+    return new Response(JSON.stringify({ answers, usage: { input_tokens: 7 } }), { headers: { 'content-type': 'application/json' } });
+  };
+  const r = await recall(root, 'How many times do card payments retry?', { key: 'fictional-test-credential', request, privacy: 'completo', autoMemory: false, memoryDirs: [], budget: 4000 });
+  const sources = r.items.map(i => i.source);
+  assert.ok(sources.findIndex(s => s.includes('D-01')) < sources.findIndex(s => s.includes('D-03')), sources.join(' | '));
 });
