@@ -3,13 +3,13 @@
 // os pedidos do usuário, os arquivos alterados e o último relatório do agente. Nada de LLM para escrever: só extração.
 // Com chave do Jev, a consolidação pergunta se a sessão contradiz notas antigas; se sim, a nota nova declara `supersedes`.
 import { createReadStream } from 'node:fs';
-import { lstat, mkdir, open, readFile, realpath, rename, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, realpath, rename, writeFile, link, unlink, stat } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import { resolve, relative, isAbsolute, dirname, basename } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { captureConfig } from './brain.mjs';
 import { scrub, ask } from './jev.mjs';
-import { safePath, atomicJson, appendSendLog, jevGate, hash } from './files.mjs';
+import { safePath, atomicJson, appendSendLog, jevGate, hash, privacyOf } from './files.mjs';
 const MAX_TRANSCRIPT = 268435456, MAX_LINE = 4194304, STOP_DELTA = 65536, NOTE_MAX = 120000;
 const PART = 4000, STATE = 3000, PROMPT = 600, PROMPTS = 5, REPORT = 3000, REQUEST = 1500, FILES = 20, COMPACTIONS = 12;
 const CANDIDATES = 12, PER_TOPIC = 2, TOPICS = 30, SUPERSEDE = 0.85;
@@ -127,6 +127,7 @@ const judge = 'Is this OLDER note a decision or rule (not an incident report, co
 const retired = it => it.superseded_by || /supersed|substitu|obsolet|deprecat|revog/i.test(it.status ?? '');
 export async function consolidate(root, note, side, options = {}) {
   const gate = await jevGate(root, options).catch(() => ({ jev: false }));
+  if (gate.jev && (await privacyOf(root, options).catch(() => 'ficha')) !== 'completo') return { status: 'skipped', reason: 'privacy_ficha', supersedes: side.supersedes ?? [], requests: 0, input_tokens: 0 };
   if (!gate.jev) return { status: 'skipped', reason: gate.reason ?? 'no_jev', supersedes: side.supersedes ?? [], requests: 0, input_tokens: 0 };
   const query = cut(collapse([note.request, note.record].join(' ')), 3900);
   if (query.length < 40) return { status: 'skipped', reason: 'short', supersedes: side.supersedes ?? [], requests: 0, input_tokens: 0 };
@@ -165,29 +166,34 @@ export async function consolidate(root, note, side, options = {}) {
   }
   return { status: 'ok', supersedes, requests, input_tokens: input, checked };
 }
-const owned = (text, session) => text.startsWith('---') && text.includes('\nsource: ' + SOURCE + '\n') && text.includes('\nsession: ' + yaml(session) + '\n');
+const owned = (text, session) => text.startsWith('---') && /\nsource: ["']?jev-graphify-capture["']?\r?\n/.test(text) && new RegExp('\\nsession: ["\']?' + session + '["\']?\\r?\\n').test(text);
+// Escreve num temporário e põe no lugar; se falhar, o temporário não fica no cofre. exclusive: nunca substitui arquivo existente.
+async function place(path, text, exclusive) {
+  const temp = resolve(dirname(path), '.' + basename(path) + '.' + randomUUID() + '.tmp');
+  await writeFile(temp, text, { flag: 'wx' });
+  try { if (exclusive) await link(temp, path); else await rename(temp, path); }
+  finally { await unlink(temp).catch(() => {}); }
+}
 // Grava a nota: reescreve a da própria sessão (só se for dela) ou cria um arquivo novo, sem tocar em notas de outros.
 async function writeNote(config, side, session, title, text) {
   if (side.note) {
-    const old = await readFile(side.note, 'utf8').catch(() => null);
-    if (old !== null && owned(old, session)) {
-      const temp = resolve(dirname(side.note), '.' + basename(side.note) + '.' + randomUUID() + '.tmp');
-      await writeFile(temp, text, { flag: 'wx' });
-      await rename(temp, side.note);
-      return side.note;
-    }
+    const old = await readFile(side.note, 'utf8').catch(e => e.code === 'ENOENT' ? null : '');
+    // Apagada ou editada pelo usuário desde a última captura: não recria nem sobrescreve.
+    if (old === null) return { path: side.note, kept: 'deleted' };
+    const mine = side.hash ? hash(old) === side.hash : owned(old, session);
+    if (!mine) return { path: side.note, kept: 'edited' };
+    await place(side.note, text, false);
+    return { path: side.note };
   }
   await mkdir(config.dir, { recursive: true });
   const real = await realpath(config.dir), rel = relative(config.vault.dir, real);
   if (rel.startsWith('..') || isAbsolute(rel)) throw Error('Capture folder is outside the vault.');
-  const slug = title.replace(/^Session \d{4}-\d\d-\d\d: /, '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50).replace(/-+$/, '') || 'session';
+  const slug = scrub(title).value.split('[REDACTED]').join(' ').replace(/^Session \d{4}-\d\d-\d\d: /, '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50).replace(/-+$/, '') || 'session';
   const stem = title.slice(8, 18) + ' session ' + slug + ' ' + session.slice(0, 8);
   for (let n = 1; n <= 50; n++) {
     const path = resolve(real, stem + (n > 1 ? ' ' + n : '') + '.md');
-    let fd;
-    try { fd = await open(path, 'wx'); } catch (e) { if (e.code === 'EEXIST') continue; throw e; }
-    try { await fd.writeFile(text); } finally { await fd.close(); }
-    return path;
+    try { await place(path, text, true); } catch (e) { if (e.code === 'EEXIST') continue; throw e; }
+    return { path };
   }
   throw Error('Too many session notes with the same name.');
 }
@@ -201,6 +207,24 @@ export async function captureSession(root, input, options = {}) {
   const st = await lstat(file).catch(() => null);
   if (!st?.isFile() || st.size > MAX_TRANSCRIPT) return { status: 'no_transcript' };
   const sideFile = '.jev-graphify/capture/' + session + '.json';
+  // Stop e SessionEnd da mesma sessão podem chegar juntos: uma captura por vez.
+  const lock = await safePath(root, '.jev-graphify/capture/' + session + '.lock', true);
+  await mkdir(dirname(lock), { recursive: true });
+  const until = Date.now() + (options.lockWaitMs ?? 15000);
+  for (;;) {
+    try { await (await open(lock, 'wx')).close(); break; }
+    catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      const age = Date.now() - ((await stat(lock).catch(() => null))?.mtimeMs ?? 0);
+      if (age > 120000) { await unlink(lock).catch(() => {}); continue; }
+      if (Date.now() > until) return { status: 'busy' };
+      await new Promise(r => setTimeout(r, 200));
+    }
+  }
+  try { return await captureLocked(root, config, input, options, session, file, st, sideFile, event); }
+  finally { await unlink(lock).catch(() => {}); }
+}
+async function captureLocked(root, config, input, options, session, file, st, sideFile, event) {
   let side = {};
   try { side = JSON.parse(await readFile(await safePath(root, sideFile, true), 'utf8')); } catch {}
   // O resumo da compactação só entra no transcript depois do SessionStart(compact): ali só marca a captura como pendente,
@@ -220,9 +244,9 @@ export async function captureSession(root, input, options = {}) {
     cons = await consolidate(root, note, side, options).catch(e => ({ status: 'error', message: String(e?.message ?? e).slice(0, 200), supersedes: side.supersedes ?? [] }));
     if (cons.supersedes.length !== (side.supersedes ?? []).length) note = sessionNote({ session, t, files, created, now, status: ended ? 'ended' : 'active', supersedes: cons.supersedes });
   }
-  const path = await writeNote(config, side, session, note.title, note.text);
-  const next = { session, note: path, created, updated: now, size: st.size, compactions: t.summaries.length, pending: compacting, supersedes: cons?.supersedes ?? side.supersedes ?? [], checked: cons?.checked ?? side.checked ?? {} };
+  const written = await writeNote(config, side, session, note.title, note.text), path = written.path;
+  const next = { session, note: path, hash: written.kept ? side.hash : hash(note.text), ...(written.kept ? { kept: written.kept } : {}), created, updated: now, size: st.size, compactions: t.summaries.length, pending: compacting, supersedes: cons?.supersedes ?? side.supersedes ?? [], checked: cons?.checked ?? side.checked ?? {} };
   await atomicJson(root, sideFile, next);
-  const result = { status: 'saved', event, path, chars: note.text.length, compactions: t.summaries.length, prompts: t.prompts.length, files: files.length, supersedes: next.supersedes, ...(cons ? { consolidate: cons.status, requests: cons.requests ?? 0, jevInputTokens: cons.input_tokens ?? 0 } : {}) };
+  const result = { status: written.kept ? 'kept_' + written.kept : 'saved', event, path, chars: note.text.length, compactions: t.summaries.length, prompts: t.prompts.length, files: files.length, supersedes: next.supersedes, ...(cons ? { consolidate: cons.status, requests: cons.requests ?? 0, jevInputTokens: cons.input_tokens ?? 0 } : {}) };
   return result;
 }
