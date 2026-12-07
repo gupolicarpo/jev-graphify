@@ -289,6 +289,22 @@ Vem desligado. Para ligar em um projeto, acrescente ao `.jev-graphify.json`:
 
 A latência é de 8 a 13 s por prompt em um cofre de 3.000 notas. O hook desiste após 45 s (`JEV_GRAPHIFY_HOOK_TIMEOUT_MS`) e falha aberto: o prompt segue sem alteração. A privacidade é a de sempre: a configuração `privacy` (`ficha` por padrão) decide o que vai ao Jev. A economia no cofre grande foi medida com `"privacy": "completo"`; no padrão `ficha` o ranqueamento vê menos texto e não foi medido.
 
+## Memória de sessão (opcional)
+
+Decisões tomadas só na conversa se perdem quando o Claude Code compacta a conversa ou quando a sessão termina. Com `capture` ligado, o plugin mantém uma nota por sessão no seu cofre. Assim as sessões seguintes (e o hook de contexto) conseguem achá-las.
+
+```json
+{ "brain": { "roots": ["notas"], "inbox": "Inbox" }, "capture": true }
+```
+
+- `"capture": true` grava em `brain.inbox`; `"capture": { "folder": "Sessoes" }` escolhe outra pasta do primeiro cofre. Ausente ou `false`: nada é gravado. `JEV_GRAPHIFY_CAPTURE=0` desliga à força.
+- **Fonte.** A cada compactação, o Claude Code grava no transcript um resumo com seções fixas. A nota guarda, por compactação, as seções *Problem Solving* e *Errors and fixes*, mais as últimas *Pending tasks*, *Current work* e *Next step*. Assim, um detalhe que um resumo posterior perdeu continua na nota. Sessões que nunca compactam guardam o primeiro pedido, os 5 últimos pedidos, o último relatório do agente e os arquivos editados. Nenhum modelo escreve nada: é só extração. A seção *All user messages* e os trechos de código ficam de fora.
+- **Quando.** Hooks `PreCompact`, `SessionStart` (compact), `Stop` e `SessionEnd` (`src/session-hook.mjs`). A nota é reescrita no primeiro `Stop` depois de uma compactação, quando o transcript cresceu 64 KB desde a última captura, e no fim da sessão. Sessões com menos de 3 pedidos, sem edição e sem compactação são ignoradas. O hook nunca escreve no contexto do agente.
+- **Ligação com o código.** Os arquivos editados e os citados nos resumos vão para o campo `code:` da nota, e o Second Brain liga a nota ao código.
+- **Sem etapa de revisão.** As notas caem na pasta escolhida com a etiqueta `session-capture`; apague ou edite como qualquer nota. O plugin só reescreve a própria nota da mesma sessão e nunca edita as suas.
+- **Decisões substituídas (experimental, desligado por padrão).** Com `"capture": { "consolidate": true }` e chave do Jev, no primeiro `Stop` depois de uma compactação e no fim da sessão, o plugin acha notas antigas sobre cada assunto da sessão (busca local, sem custo) e pergunta ao Jev se a sessão define outra escolha para o mesmo assunto. Com nota 0,85 ou mais, a nota da sessão declara `supersedes: [nota antiga]`. A nota antiga não é editada: o recall põe a nova na frente e mostra a antiga como substituída. No nosso teste de sessão longa ela **não marcou nenhuma** das 3 notas contraditas (melhor nota: 0,72). Por isso, uma decisão que reverte uma nota do cofre ainda pode perder para a nota antiga. Enquanto isso não melhora, marque você mesmo a nota substituída com `superseded_by`.
+- Textos com cara de segredo viram `[REDACTED]` antes de a nota ser gravada. A nota guarda as suas palavras e as do agente, então mantenha o cofre tão privado quanto a conversa.
+
 ## Limites e problemas comuns
 
 - Até 100 arquivos explícitos, 128 KiB por arquivo e 2 MiB no total. Até 12 skills na seleção Jev, 12 referências na pré-busca, seis na recuperação. Texto retornado por fonte limitado a 6.000 caracteres; `truncated` sinaliza cortes.
