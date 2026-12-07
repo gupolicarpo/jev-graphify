@@ -166,3 +166,23 @@ Reproduce with the commands in `bench/second-brain/README.md`; the runs without 
 
   Jev retrieval at 3,000 notes: the expected note first in 13 of 16 questions (12 of 16 on the 218-note vault). Limits: the distractors are synthetic and off-topic, the answers sit in a single note, and no real large vault was tested yet. The distractor generator lives outside this repository and the bench is not included for this run.
 - 172 automatic tests (`npm test`), including `test/hook.test.mjs` for the opt-in rules.
+
+## Changes in 0.8.0
+
+- **Session memory (opt-in).** With `"capture": true` (or `{ "folder": "..." }`) in `.jev-graphify.json`, hooks `PreCompact`, `SessionStart` (compact), `Stop` and `SessionEnd` keep one note per session in the vault: the request, the decisions and fixes from each compaction summary, the latest state (pending, current work, next step), recent requests, the agent's last report and the edited files (linked in `code:`). Extraction only, no model writes the note, no review step. See "Session memory" in the README. `JEV_GRAPHIFY_CAPTURE=0` forces it off.
+- Verified in real Claude Code 2.1.336 sessions: `SessionStart` (compact) fires before the summary is written to the transcript, so the capture is marked pending and done at the next `Stop`.
+- **Supersedes in both directions.** A note that declares `supersedes: [old]` now marks the old note as superseded in recall, without editing it.
+- **Consolidation is experimental and off by default** (`"capture": { "consolidate": true }`): Jev judges whether the session sets a different choice than an older note. In the test below it marked none of the 3 contradicted notes (best score 0.72 against a 0.85 cut).
+- **Measurement: long sessions with compaction** (fictional project and vault of 218 notes, Claude Code 2.1.336 `-p`, Opus 5.5, 2 repetitions). A scripted session of 11 turns and 2 compactions sets 6 decisions, 3 of which reverse vault notes; then 8 new sessions ask about them (6 decisions and 2 controls answered by the vault). Arm A: native memory only. Arm C: native memory plus capture and the full context hook. Criterion fixed before running: gain of more than 2 standard errors, controls not worse, cost per question not higher.
+
+| | A | C |
+|---|---|---|
+| Score on the 6 decisions, rep 1 / rep 2 | 0.19 / 0.19 | 0.78 / 0.92 |
+| Difference C - A (12 pairs) | | +0.65 +/-0.10 |
+| Controls | 1.0 | 1.0 |
+| Cost per question (with Jev) | $0.783 | $0.658 (-15.9%) |
+| Cost of the scripted session, mean | $3.80 | $3.78 |
+| Same session, after 2 compactions | 1.0 | 1.0 |
+
+  Limits: native memory wrote no file in `-p` mode, so arm A had no memory at all; the gain is capture against nothing, not against native memory in interactive use. Within one session the compaction summary already kept the decisions. One fictional project, 6 decisions, 2 repetitions, one model; answers scored by regex on the expected facts, not blind-graded. In repetition 1 (consolidation on) C missed one reversed decision because the hook put the old vault note first. The test harness lives outside this repository.
+- 184 automatic tests (`npm test`), including `test/capture.test.mjs`.

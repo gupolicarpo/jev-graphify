@@ -166,3 +166,23 @@ Para reproduzir, use os comandos de `bench/second-brain/README.md`; as execuçõ
 
   Busca do Jev com 3.000 notas: a nota esperada em primeiro lugar em 13 de 16 perguntas (12 de 16 no cofre de 218 notas). Limites: os distratores são sintéticos e fora do assunto, as respostas estão em uma única nota, e ainda não foi testado um cofre grande real. O gerador de distratores fica fora deste repositório e o bench não vai incluído nesta versão.
 - 172 testes automáticos (`npm test`), incluindo `test/hook.test.mjs` para as regras de opt-in.
+
+## Mudanças na 0.8.0
+
+- **Memória de sessão (opcional).** Com `"capture": true` (ou `{ "folder": "..." }`) no `.jev-graphify.json`, os hooks `PreCompact`, `SessionStart` (compact), `Stop` e `SessionEnd` mantêm uma nota por sessão no cofre: o pedido, as decisões e correções de cada resumo de compactação, o último estado (pendências, trabalho atual, próximo passo), os pedidos recentes, o último relatório do agente e os arquivos editados (ligados em `code:`). É só extração: nenhum modelo escreve a nota e não há etapa de revisão. Veja "Memória de sessão" no README. `JEV_GRAPHIFY_CAPTURE=0` força desligado.
+- Verificado em sessões reais do Claude Code 2.1.336: o `SessionStart` (compact) dispara antes de o resumo entrar no transcript, então a captura fica pendente e é feita no `Stop` seguinte.
+- **Supersedes nos dois sentidos.** Uma nota que declara `supersedes: [antiga]` agora marca a antiga como substituída na busca, sem editá-la.
+- **A consolidação é experimental e vem desligada** (`"capture": { "consolidate": true }`): o Jev julga se a sessão faz uma escolha diferente da de uma nota antiga. No teste abaixo ela não marcou nenhuma das 3 notas contraditas (melhor nota 0,72 contra corte de 0,85).
+- **Medição: sessões longas com compactação** (projeto e cofre fictícios de 218 notas, Claude Code 2.1.336 `-p`, Opus 5.5, 2 repetições). Uma sessão roteirizada de 11 turnos e 2 compactações toma 6 decisões, 3 delas revertendo notas do cofre; depois, 8 sessões novas perguntam sobre elas (6 decisões e 2 controles respondidos pelo cofre). Braço A: só a memória nativa. Braço C: memória nativa mais captura e o hook de contexto cheio. Critério fixado antes de rodar: ganho maior que 2 erros-padrão, controles não piores, custo por pergunta não maior.
+
+| | A | C |
+|---|---|---|
+| Nota nas 6 decisões, rep 1 / rep 2 | 0,19 / 0,19 | 0,78 / 0,92 |
+| Diferença C - A (12 pares) | | +0,65 +/-0,10 |
+| Controles | 1,0 | 1,0 |
+| Custo por pergunta (com Jev) | US$ 0,783 | US$ 0,658 (-15,9%) |
+| Custo da sessão roteirizada, média | US$ 3,80 | US$ 3,78 |
+| Mesma sessão, depois de 2 compactações | 1,0 | 1,0 |
+
+  Limites: a memória nativa não gravou nenhum arquivo no modo `-p`, então o braço A ficou sem memória; o ganho é captura contra nada, não contra a memória nativa em uso interativo. Dentro de uma sessão, o resumo de compactação já guardou as decisões. Um projeto fictício, 6 decisões, 2 repetições, um modelo; respostas pontuadas por regex sobre os fatos esperados, sem nota cega. Na repetição 1 (consolidação ligada), C errou uma decisão revertida porque o hook pôs a nota antiga do cofre na frente. O roteiro do teste fica fora deste repositório.
+- 184 testes automáticos (`npm test`), incluindo `test/capture.test.mjs`.
