@@ -88,9 +88,25 @@ async function projectFiles(root, list) {
 const day = at => (typeof at === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(at) ? at.slice(0, 16).replace('T', ' ') : '');
 const yaml = v => JSON.stringify(v);
 // Monta a nota (frontmatter + corpo). Pura: só depende dos dados lidos.
+// Assunto da sessão para título e descrição. Um brief costuma abrir com contexto e regras repetidos em toda sessão
+// ("O autor faz o mod..."); o que distingue a sessão vem depois de "Task:"/"Tarefa:". Sessões abertas por outra sessão
+// começam com "Task (from the session that started this one):", que também sai.
+const spawned = /^\s*(?:(?:task|background|context|brief)\s*\(from the session that started this one\)\s*:?\s*)+/i;
+// Repetições limitadas: sem elas, uma longa sequência de espaços ou quebras levava dezenas de segundos (retrocesso quadrático).
+// No começo de linha vale "Task:" ou "Goal - "; no meio do texto, só depois de fim de frase e com dois-pontos.
+const word = '(?:its task|task|tarefa|objetivo|goal|pedido)';
+const marker = new RegExp('(?:^|\\n)[ \\t>*-]{0,8}' + word + '\\*{0,2}[ \\t]{0,3}(?::|[ \\t][-–—])[ \\t*]{0,6}(\\S[\\s\\S]*)|[.!?][ \\t]{1,4}\\*{0,2}' + word + '\\*{0,2}:[ \\t*]{0,6}(\\S[\\s\\S]*)', 'i');
+const TOPIC_SCAN = 8000;
+export function sessionTopic(text) {
+  let s = String(text ?? '').replace(spawned, '').slice(0, TOPIC_SCAN);
+  // "Task: Objetivo: ..." — um segundo marcador logo no começo também sai.
+  for (let k = 0; k < 2; k++) { const m = s.match(marker); if (!m || (k && m.index > 0)) break; s = m[1] ?? m[2]; }
+  return collapse(s);
+}
 export function sessionNote({ session, t, files, created, now, status, supersedes = [] }) {
-  const first = t.prompts[0]?.text ?? (t.summaries[0] ? summarySections(t.summaries[0].text).request ?? '' : '');
-  const title = cut('Session ' + (created || now).slice(0, 10) + ': ' + (collapse(first).slice(0, 70) || session.slice(0, 8)), 120);
+  const first = (t.prompts[0]?.text ?? (t.summaries[0] ? summarySections(t.summaries[0].text).request ?? '' : '')).replace(spawned, '');
+  const topic = sessionTopic(first);
+  const title = cut('Session ' + (created || now).slice(0, 10) + ': ' + (topic.slice(0, 70) || session.slice(0, 8)), 120);
   const parts = t.summaries.slice(-COMPACTIONS).map(s => ({ at: s.at, ...summarySections(s.text) }));
   const body = ['# ' + title, ''];
   const request = parts[0]?.request || first;
@@ -109,7 +125,7 @@ export function sessionNote({ session, t, files, created, now, status, supersede
   if (recent.length) body.push('## Recent requests' + (t.summaries.length ? ' (after last compaction)' : ''), ...recent.map(p => '- ' + (day(p.at) ? day(p.at) + ': ' : '') + cut(collapse(p.text), PROMPT)), '');
   if (t.report && t.reportAt >= since) body.push('## Last report from the agent', cut(t.report, REPORT), '');
   if (files.length) body.push('## Files', ...files.map(f => '- `' + f + '`'), '');
-  const front = ['---', 'title: ' + yaml(title), 'type: session', 'source: ' + SOURCE, 'session: ' + yaml(session), 'created: ' + (created || now), 'updated: ' + now, 'date: ' + now, 'status: ' + status, 'compactions: ' + t.summaries.length, 'tags: ["session-capture"]'];
+  const front = ['---', 'title: ' + yaml(title), ...(topic ? ['description: ' + yaml(cut(topic, 160))] : []), 'type: session', 'source: ' + SOURCE, 'session: ' + yaml(session), 'created: ' + (created || now), 'updated: ' + now, 'date: ' + now, 'status: ' + status, 'compactions: ' + t.summaries.length, 'tags: ["session-capture"]'];
   if (files.length) front.push('code: ' + yaml(files));
   if (supersedes.length) front.push('supersedes: ' + yaml(supersedes));
   front.push('---', '');

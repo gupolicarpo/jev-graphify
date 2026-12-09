@@ -202,3 +202,10 @@ Para reproduzir, use os comandos de `bench/second-brain/README.md`; as execuçõ
   A decisão revertida do retry (perdida na rep 1 da 0.8.0) foi respondida certo nas duas repetições. Limites iguais aos da 0.8.0; os erros que sobraram foram respostas parciais (um fato de três), não decisão antiga vencendo.
 - **Correções de uma revisão independente do código da 0.8.x:** a consolidação nunca roda com privacidade `ficha` (mandaria texto de notas); segredos saem do nome do arquivo da nota de sessão; nota de sessão que você editou ou apagou fica como está (sem sobrescrever nem duplicar); uma trava impede que `Stop` e `SessionEnd` simultâneos criem duas notas; escrita que falha não deixa arquivo temporário no cofre, e cofres sem hard link (FAT, exFAT, alguns compartilhamentos de rede) funcionam; troca de fim de linha por editor ou git não conta como edição; nota do cofre datada depois da nota de sessão continua na frente dela, e o hook marca o texto da nota de sessão como dado, não instrução.
 - 191 testes automáticos (`npm test`), incluindo `test/capture-review.test.mjs`.
+
+## Mudanças na 0.8.2
+
+- **O título da nota de sessão diz a tarefa.** Briefs longos abrem com o mesmo contexto do projeto em toda sessão, então os títulos tirados do primeiro pedido ficavam parecidos e o recall ranqueava mal essas notas. O título agora vem do texto depois de um marcador `Task:` / `Tarefa:` / `Objetivo:` / `Goal:` / `Pedido:` (no começo da linha, ou depois de fim de frase com dois-pontos), e o cabeçalho "Task (from the session that started this one):" de sessões abertas por outra sessão sai. A nota de sessão também ganha `description:` com a tarefa, que o recall usa na ficha da nota. Pedidos sem marcador mantêm o título antigo. Num cofre real com 98 sessões importadas, 41 títulos ficaram específicos.
+- A busca do marcador ficou limitada (primeiros 8000 caracteres, repetições limitadas) depois que uma revisão independente achou retrocesso quadrático em longas sequências de espaços.
+- Um teste da captura não depende mais da data em que roda.
+- 196 testes automáticos (`npm test`), incluindo `test/session-title.test.mjs`.
