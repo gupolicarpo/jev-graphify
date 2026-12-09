@@ -192,7 +192,8 @@ test('captura: a nota de sessão entra no recall mesmo com ficha genérica e vem
   const sources = r.items.map(i => i.source);
   const session = sources.findIndex(s => /Inbox\/.* session /.test(s)), old = sources.findIndex(s => s.includes('D-01'));
   assert.ok(session >= 0, 'nota de sessão no resultado'); assert.ok(old > session, 'decisão antiga depois da sessão');
-  assert.match(String(r.items[session].session), /^2026-12-07/);
+  // A captura ao vivo data a nota pelo momento da captura (não fixar o dia: o teste roda em qualquer data).
+  assert.match(String(r.items[session].session), /^\d{4}-\d\d-\d\dT/);
   // Em "ficha" o texto não sai: a nota de sessão não é forçada.
   const f = await recall(root, 'How many times do card payments retry?', { key: 'fictional-test-credential', request, privacy: 'ficha', autoMemory: false, memoryDirs: [], budget: 4000 });
   assert.ok(!f.items.some(i => /Inbox\/.* session /.test(i.source)));

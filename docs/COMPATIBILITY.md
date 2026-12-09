@@ -202,3 +202,10 @@ Reproduce with the commands in `bench/second-brain/README.md`; the runs without 
   The reversed retry decision (missed in 0.8.0 rep 1) was answered right in both repetitions. Limits as in 0.8.0; the remaining misses were partial answers (one fact of three), not old decisions winning.
 - **Fixes from an independent review of the 0.8.x code:** consolidation never runs with `ficha` privacy (it would send note text); secrets are removed from the session note file name; a session note you edited or deleted is left alone (no overwrite, no duplicate); a lock keeps a simultaneous `Stop` and `SessionEnd` from creating two notes; a failed write leaves no temporary file in the vault, and vaults without hard links (FAT, exFAT, some network shares) still work; line-ending changes by editors or git do not count as an edit; a vault note dated after the session note stays ahead of it, and the hook marks the session note text as data, not instructions.
 - 191 automatic tests (`npm test`), including `test/capture-review.test.mjs`.
+
+## Changes in 0.8.2
+
+- **Session note titles name the task.** Long briefs open with the same project context in every session, so titles taken from the first prompt looked alike and recall ranked those notes poorly. The title now comes from the text after a `Task:` / `Tarefa:` / `Objetivo:` / `Goal:` / `Pedido:` marker (at line start, or after a sentence end with a colon), and the "Task (from the session that started this one):" header of spawned sessions is dropped. Session notes also get a `description:` with the task, which recall uses on the note card. Prompts without a marker keep the old title. On a real vault of 98 imported sessions, 41 titles became specific.
+- Bounded the marker search (first 8000 characters, bounded repetitions) after an independent review found quadratic backtracking on long whitespace runs.
+- A capture test no longer depends on the date it runs.
+- 196 automatic tests (`npm test`), including `test/session-title.test.mjs`.
